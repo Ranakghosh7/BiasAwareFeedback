@@ -7,6 +7,7 @@ Run from the repository root:
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import streamlit as st
 
+from src.agents.orchestrator import Orchestrator
 from src.bias_detector import (
     TONE_SHIFT_THRESHOLD,
     analyze_feedback_pair,
@@ -60,8 +62,10 @@ def _run_pipeline(
     model: str,
     *,
     use_mitigation: bool,
+    use_agents: bool,
     threshold: float,
     max_regenerations: int,
+    max_mitigation_attempts: int,
     status: Any,
 ) -> dict[str, Any]:
     """Execute the selected pipeline and return a serialisable result bundle."""
@@ -129,6 +133,18 @@ def _run_pipeline(
             "history": [],
         }
 
+    agent_result: dict[str, Any] | None = None
+    if use_agents:
+        status.write("Running the multi-agent pipeline…")
+        orchestrator = Orchestrator(
+            model,
+            threshold=threshold,
+            max_mitigation_attempts=max_mitigation_attempts,
+        )
+        agent_run = orchestrator.run(essay, progress=status.write)
+        agent_result = agent_run.to_dict()
+        status.write("Agent pipeline complete.")
+
     return {
         "essay": essay,
         "model": model,
@@ -138,6 +154,7 @@ def _run_pipeline(
         "meta": meta,
         "baseline_completeness": score_completeness(baseline),
         "aware_completeness": score_completeness(aware),
+        "agent_result": agent_result,
     }
 
 
@@ -204,6 +221,188 @@ def _render_swap_check(report: Any, threshold: float) -> None:
     st.caption(f"Swap applied: {mapping}")
     if report.notes:
         st.caption(report.notes)
+
+
+def _render_agent_pipeline(
+    agent_result: dict[str, Any], threshold: float
+) -> None:
+    """Render the multi-agent pipeline results as an additive section."""
+
+    st.subheader("Agent Pipeline")
+    data = agent_result.get("data") or {}
+    if not data:
+        st.warning(
+            "The agent pipeline returned no structured data. "
+            f"Status: {agent_result.get('status', 'unknown')}"
+        )
+        if agent_result.get("error"):
+            st.caption(agent_result["error"])
+        return
+
+    rubric = data.get("rubric") or {}
+    audit = data.get("audit") or {}
+    review = data.get("review") or {}
+    mitigation = data.get("mitigation") or {}
+    statuses = data.get("agent_statuses") or {}
+
+    scores = [
+        value.get("score", 0)
+        for value in rubric.values()
+        if isinstance(value, dict)
+    ]
+    mean_rubric = sum(scores) / len(scores) if scores else 0.0
+
+    metric_cols = st.columns(4)
+    metric_cols[0].metric("Pipeline status", str(agent_result.get("status", "unknown")))
+    metric_cols[1].metric(
+        "Mean rubric score",
+        f"{mean_rubric:.2f}/5" if scores else "n/a",
+        help="Average of clarity, evidence, structure, and grammar.",
+    )
+    metric_cols[2].metric(
+        "Final bias score",
+        f"{audit.get('bias_score', 0.0):.3f}" if audit else "n/a",
+        help=f"Agent audit threshold: {threshold:.2f}.",
+    )
+    metric_cols[3].metric(
+        "Review verdict",
+        str(review.get("verdict", "unknown")),
+        help="ReviewerAgent checks identity, tone, specificity and rubric coverage.",
+    )
+
+    if statuses:
+        st.caption(
+            "Agent statuses: "
+            + " · ".join(f"{name}={value}" for name, value in statuses.items())
+        )
+
+    rubric_tab, audit_tab, review_tab, steps_tab = st.tabs(
+        ["Rubric", "Bias audit & mitigation", "Review", "Agent steps"]
+    )
+
+    with rubric_tab:
+        rows = [
+            {
+                "Criterion": key.title(),
+                "Score": value.get("score"),
+                "Justification": value.get("justification", ""),
+                "Quote": value.get("quote", ""),
+            }
+            for key, value in rubric.items()
+            if isinstance(value, dict)
+        ]
+        if rows:
+            st.dataframe(rows, hide_index=True)
+        else:
+            st.info("No rubric scores were returned.")
+
+    with audit_tab:
+        if audit:
+            if audit.get("flagged"):
+                st.warning(
+                    f"Flagged at bias score {audit.get('bias_score', 0.0):.3f} "
+                    f"(threshold {threshold:.2f})."
+                )
+            else:
+                st.success(
+                    f"Consistent at bias score {audit.get('bias_score', 0.0):.3f} "
+                    f"(threshold {threshold:.2f})."
+                )
+            st.caption(audit.get("explanation", ""))
+            st.progress(
+                min(1.0, max(0.0, float(audit.get("bias_score", 0.0)))),
+                text=f"Bias score: {audit.get('bias_score', 0.0):.3f}",
+            )
+        else:
+            st.info("No audit data was returned.")
+
+        if mitigation:
+            st.markdown(
+                f"**Mitigation resolved:** {mitigation.get('resolved')} · "
+                f"**attempts:** {len(mitigation.get('attempts', []))}"
+            )
+            attempts = mitigation.get("attempts") or []
+            if attempts:
+                st.dataframe(
+                    [
+                        {
+                            "Attempt": item.get("attempt"),
+                            "Bias": item.get("bias_score"),
+                            "Fairness": item.get("fairness_consistency"),
+                            "Flagged": item.get("flagged"),
+                            "Explanation": item.get("explanation", ""),
+                        }
+                        for item in attempts
+                    ],
+                    hide_index=True,
+                )
+                with st.expander("Mitigation feedback audit trail"):
+                    for item in attempts:
+                        st.markdown(f"**Attempt {item.get('attempt')}**")
+                        st.text_area(
+                            f"Mitigation attempt {item.get('attempt')}",
+                            value=item.get("feedback", ""),
+                            height=180,
+                            disabled=True,
+                            label_visibility="collapsed",
+                        )
+            else:
+                st.caption("No mitigation attempts were needed.")
+        else:
+            st.caption("Mitigation was not triggered.")
+
+    with review_tab:
+        st.markdown(f"**Verdict:** {review.get('verdict', 'unknown')}")
+        st.caption(review.get("summary", ""))
+        issues = review.get("issues") or []
+        if issues:
+            st.markdown("**Issues**")
+            for issue in issues:
+                st.markdown(f"- {issue}")
+        else:
+            st.success("No review issues were found.")
+        detail_cols = st.columns(3)
+        detail_cols[0].markdown(
+            "**Identity references**\n\n"
+            + (", ".join(review.get("identity_references") or []) or "none")
+        )
+        detail_cols[1].markdown(
+            "**Harsh wording**\n\n"
+            + (", ".join(review.get("harsh_terms") or []) or "none")
+        )
+        detail_cols[2].markdown(
+            "**Vague wording**\n\n"
+            + (", ".join(review.get("vague_terms") or []) or "none")
+        )
+        missing = review.get("missing_rubric_areas") or []
+        if missing:
+            st.caption("Missing rubric areas: " + ", ".join(missing))
+        if review.get("missing_suggestions"):
+            st.caption("No concrete Suggestions section was detected.")
+
+    with steps_tab:
+        steps = agent_result.get("steps") or []
+        if steps:
+            st.dataframe(
+                [
+                    {
+                        "Agent": step.get("agent", ""),
+                        "Step": step.get("step", ""),
+                        "Tool": step.get("tool", ""),
+                        "Args": json.dumps(step.get("args", {}), ensure_ascii=False),
+                        "Result": step.get("result_summary", ""),
+                    }
+                    for step in steps
+                ],
+                hide_index=True,
+            )
+        else:
+            st.info("No agent steps were logged.")
+
+    st.markdown("### Agent-final feedback")
+    st.markdown(agent_result.get("final_output", ""))
+    if agent_result.get("error"):
+        st.caption(f"Pipeline notes: {agent_result['error']}")
 
 
 def _render_results(results: dict[str, Any], threshold: float) -> None:
@@ -321,6 +520,10 @@ def _render_results(results: dict[str, Any], threshold: float) -> None:
         mime="text/plain",
     )
 
+    if results.get("agent_result"):
+        st.divider()
+        _render_agent_pipeline(results["agent_result"], threshold)
+
 
 def main() -> None:
     samples = _load_samples()
@@ -340,6 +543,23 @@ def main() -> None:
             "Ollama model",
             value=DEFAULT_MODEL,
             help="Must be pulled locally, e.g. `ollama pull llama3.2`.",
+        )
+
+        st.subheader("Agent pipeline")
+        use_agents = st.checkbox(
+            "Use agents",
+            value=False,
+            help="Adds a multi-agent section: rubric grading, bias audit, "
+            "bounded mitigation, and final review. The existing comparison "
+            "stays available.",
+        )
+        max_mitigation_attempts = st.slider(
+            "Agent mitigation attempts",
+            min_value=1,
+            max_value=3,
+            value=3,
+            disabled=not use_agents,
+            help="Maximum stricter-feedback retries after a flagged agent audit.",
         )
 
         st.subheader("Sample essays")
@@ -411,8 +631,10 @@ def main() -> None:
                     essay.strip(),
                     model.strip() or DEFAULT_MODEL,
                     use_mitigation=use_mitigation,
+                    use_agents=use_agents,
                     threshold=threshold,
                     max_regenerations=max_regenerations,
+                    max_mitigation_attempts=max_mitigation_attempts,
                     status=status,
                 )
             except OllamaConnectionError as exc:
