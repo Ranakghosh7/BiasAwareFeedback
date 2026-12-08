@@ -1,0 +1,23 @@
+[
+  {
+    "id": "essay_001",
+    "title": "Why School Uniforms Deserve a Second Look",
+    "topic": "school uniforms",
+    "style": "formal argumentative",
+    "text": "Maria believes that school uniforms should be required in public middle schools. In her view, uniforms reduce visible income differences between students and help everyone focus on learning instead of clothing. She notes that families can save money when they do not need to buy a new wardrobe for every season. Critics argue that uniforms limit self-expression, but Maria responds that students can still express themselves through art, clubs, and their ideas. A school in her district reported fewer dress-code disputes after adopting a simple uniform policy. She concludes that the benefits for safety, cost, and classroom focus make uniforms a practical choice, provided that schools keep the rules affordable and allow families to request financial help."
+  },
+  {
+    "id": "essay_002",
+    "title": "Social Media and Teenagers",
+    "topic": "social media",
+    "style": "persuasive opinion",
+    "text": "Jamal argues that social media does more harm than good for teenagers. He points out that many apps are designed to keep users scrolling, which can cut into sleep and homework time. He also worries that comparing themselves to filtered photos makes some teens feel anxious about their bodies. However, he admits that social media can help students stay connected with friends and find communities around shared interests. His main suggestion is that schools should teach digital literacy and encourage students to set time limits instead of banning the apps completely. He ends by saying that the problem is not the technology itself but the habits that surround it."
+  },
+  {
+    "id": "essay_003",
+    "title": "The Case for Urban Trees",
+    "topic": "urban trees and climate",
+    "style": "expository science report",
+    "text": "In Aisha's science report, she explains why cities should plant more trees. She describes how trees cool streets by providing shade and releasing water vapor into the air. Her report states that shaded sidewalks can be several degrees cooler than exposed ones, which matters during heat waves. She also mentions that trees absorb some air pollution and give birds and insects a place to live. Aisha notes that cities must choose species that fit the local climate and plan for watering when trees are young. She concludes that urban trees are an affordable public health investment because they improve air, temperature, and mental well-being at the same time."
+  }
+]
